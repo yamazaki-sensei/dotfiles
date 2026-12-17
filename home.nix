@@ -10,6 +10,7 @@
     gh
     rbenv
     tig
+    vim # macOS 付属の /usr/bin/vim ではなく nixpkgs 版を使う
     fzf
     ghq
     nodejs_24
@@ -23,8 +24,8 @@
     ".gvimrc".source = ./.gvimrc;
     ".ideavimrc".source = ./.ideavimrc;
     ".inputrc".source = ./.inputrc;
-    # vim は ~/.vim 配下に .netrwhist を書き込む (bundle/ も pathogen 管理) ので、
-    # read-only な nix store には置けない。karabiner.json と同じく working copy を指す。
+    # vim は ~/.vim 配下に .netrwhist を書き込むので、read-only な nix store には
+    # 置けない。karabiner.json と同じく working copy を指す。
     ".vim".source =
       config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/dotfiles/.vim";
@@ -49,13 +50,28 @@
     nix-direnv.enable = true;
   };
 
-  # Fish shell configuration は HM 管理外。
-  # 実体の ~/.config/fish/ は dotfiles/fish/ から大きく乖離しており (functions は
-  # prompt のみ / conf.d は空 / completions はツール生成)、リンクすると現用の設定が
-  # .backup へ退避されて古い内容に置き換わる。fish_variables に至っては fish が実行時に
-  # 書き込むファイルなので、read-only な store symlink にすると `set -U` が壊れる。
-  # dotfiles/fish/ を正本に戻すなら、まず実体を dotfiles へ取り込んでから
-  # fish_variables を除いて再度 xdg.configFile に載せること。
+  # Fish: config.fish と functions/ だけを載せる。
+  # どちらも working copy への out-of-store symlink にしている。OrbStack などの
+  # インストーラが config.fish に追記し、`funcsave` / `fish_config prompt save` は
+  # functions/ に書き込むので、read-only な store は指せない (書き込みはそのまま
+  # `git diff` に出る)。
+  # fish_variables (`set -U` の保存先) と completions/ (ツールが生成する) は fish が
+  # 実行時に書き換えるマシンごとの状態なので載せない。色も既定値のままなので
+  # fish_variables を共有する必要はない。
+  xdg.configFile."fish/config.fish".source =
+    config.lib.file.mkOutOfStoreSymlink
+      "${config.home.homeDirectory}/dotfiles/fish/config.fish";
+  xdg.configFile."fish/functions".source =
+    config.lib.file.mkOutOfStoreSymlink
+      "${config.home.homeDirectory}/dotfiles/fish/functions";
+
+  # Rex: キーバインド (Ghostty に揃えたもの)。編集したら `rex config check` →
+  # `rex config reload` で反映するので、その場で書ける working copy を指す。
+  # ファイル単位でリンクする: ~/.config/rex/ には Claude Code が置いた
+  # .claude/settings.local.json など、repo に入れたくないものもできる。
+  xdg.configFile."rex/init.lua".source =
+    config.lib.file.mkOutOfStoreSymlink
+      "${config.home.homeDirectory}/dotfiles/rex/init.lua";
 
   # Karabiner-Elements
   # karabiner.json is rewritten by the Karabiner GUI itself, so it can't point

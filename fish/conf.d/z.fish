@@ -1,1 +1,0 @@
-/Users/hira/.config/fisherman/z/conf.d/z.fish

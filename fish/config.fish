@@ -37,6 +37,18 @@ set -U fish_prompt_pwd_dir_length 0
 
 set -gx PKG_CONFIG_PATH "/usr/local/opt/libxml2/lib/pkgconfig"
 
+# eMudhra (emSign) 中間CA鍵漏洩の暫定対策 (2026-10-22)
+# /etc/ssl/cert.pem と aws-cli / gcloud 同梱のバンドルに emSign ECC Root CA - G3 と AAA が残っているので、
+# 更新済みの Homebrew ca-certificates (2026-10-20 以降) に向ける。OS と各ツールが修正されたら外す
+set -l ca_bundle /opt/homebrew/etc/ca-certificates/cert.pem
+if test -r $ca_bundle
+    set -gx SSL_CERT_FILE $ca_bundle
+    set -gx CURL_CA_BUNDLE $ca_bundle
+    set -gx GIT_SSL_CAINFO $ca_bundle
+    set -gx AWS_CA_BUNDLE $ca_bundle
+    set -gx CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE $ca_bundle
+end
+
 function repo
   set -l selected
   if set -q argv[1]
@@ -63,8 +75,12 @@ end
 
 set -g fish_user_paths "/usr/local/opt/qt/bin" $fish_user_paths
 
-if status is-interactive
-    eval (/opt/homebrew/bin/brew shellenv) # <= これを追加
+if status is-interactive; and test -x /opt/homebrew/bin/brew
+    eval (/opt/homebrew/bin/brew shellenv)
+    # nix の fish は Homebrew の補完 (rex-app cask の rex など) を読まないので足す
+    set -l brew_completions /opt/homebrew/share/fish/vendor_completions.d
+    contains -- $brew_completions $fish_complete_path
+    or set -a fish_complete_path $brew_completions
 end
 
 status --is-interactive; and rbenv init - fish | source
@@ -79,7 +95,7 @@ source ~/.orbstack/shell/init2.fish 2>/dev/null || :
 set -gx DIRENV_WARN_TIMEOUT 20s
 
 direnv hook fish 2>/dev/null | source
-/Users/hiraku.578/.local/bin/mise activate fish | source
+mise activate fish | source
 
 # The next line updates PATH for the Google Cloud SDK.
 if [ -f '/Users/hiraku.578/Downloads/temp/google-cloud-sdk/path.fish.inc' ]; . '/Users/hiraku.578/Downloads/temp/google-cloud-sdk/path.fish.inc'; end

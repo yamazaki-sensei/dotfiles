@@ -1,1 +1,0 @@
-/Users/hira/.config/fisherman/rbenv/functions/rbenv.fish

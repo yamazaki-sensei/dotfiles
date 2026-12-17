@@ -7,45 +7,61 @@ Nix (nix-darwin + home-manager) で macOS の環境構築を宣言的に管理�
 ```
 flake.nix    # エントリポイント（nix-darwin + home-manager を統合）
 darwin.nix   # macOS システム設定（fish の /etc/shells 登録、homebrew cask など）
-home.nix     # ユーザー設定（パッケージ、dotfiles シンボリックリンク、direnv / Karabiner）
+home.nix     # ユーザー設定（パッケージ、dotfiles シンボリックリンク、fish / direnv / Karabiner）
+bootstrap.sh # 新しい Mac のセットアップ（Nix / Homebrew の導入から chsh まで）
+fish/        # fish の設定（config.fish と functions/）
+rex/         # Rex のキーバインド（init.lua）
 karabiner/   # Karabiner-Elements の設定（karabiner.json と complex_modifications）
 flake.lock   # 依存バージョンのロックファイル
 ```
 
-## 前提条件
-
-Nix がインストールされていること。未インストールの場合:
+## セットアップ（新しい Mac）
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install
+git clone https://github.com/yamazaki-sensei/dotfiles.git ~/dotfiles
+~/dotfiles/bootstrap.sh
 ```
 
-## セットアップ（初回）
+clone 先は `~/dotfiles` 固定（`.vim` / fish / `karabiner.json` のリンクがこの場所を直接指すため）。
+新しい Mac で最初に `git` を打つと Command Line Tools のインストールダイアログが出るので、
+それを済ませてから clone し直す。
 
-```bash
-# リポジトリをクローン
-git clone <this-repo> ~/dotfiles
-cd ~/dotfiles
+`bootstrap.sh` がやること（済んでいる手順は飛ばすので、何度流してもよい）:
 
-# nix-darwin を初回ビルド・適用
-nix --extra-experimental-features 'nix-command flakes' run nix-darwin -- switch --flake .
-```
+1. Nix を入れる（公式 installer。Determinate Systems の installer は 2026 年から
+   Determinate Nix しか入れず、nix-darwin に Nix を管理させるこの構成とぶつかる）
+2. Homebrew を入れる（nix-darwin は Homebrew 自体は入れず、無いと cask が黙って入らない）
+3. nix-darwin の構成をビルドし、`homebrew.casks` を入れる。手で入れたアプリが `/Applications` にあれば
+   `brew install --cask --adopt` で Homebrew 管理に引き取る（そのままだと switch 中の `brew bundle` が失敗する）
+4. 衝突する `/etc` のファイルを `.before-nix-darwin` に退避して適用する
+5. ログインシェルを `/run/current-system/sw/bin/fish` に変える
 
-初回実行後は `darwin-rebuild` コマンドが使えるようになる。
+最後に Karabiner-Elements の権限を 2 つ手で許可する（[Karabiner-Elements](#karabiner-elements) を参照）。
+
+入るバージョンは `flake.lock` で固定した時点のもの（karabiner-elements と Rex は cask なので入れた時点の最新）。
+どの Mac でも同じ版になるよう、bootstrap では更新しない。上げたいときは [依存を更新する](#依存を更新する)。
 
 ## 設定の反映
 
 Nix の設定ファイル（`home.nix`, `darwin.nix` など）を編集した後:
 
 ```bash
-darwin-rebuild switch --flake ~/dotfiles
+sudo darwin-rebuild switch --flake ~/dotfiles#ST-M-D3JHGXX37T
 ```
+
+`sudo` は必須（nix-darwin は root でないと `system activation must now be run as root` で止まる）。
+
+`#ST-M-D3JHGXX37T` は省略しない。省略すると `darwin-rebuild` は
+`scutil --get LocalHostName` の値（この Mac では `MacBook-Pro`）を構成名に使い、
+`does not provide attribute 'darwinConfigurations.MacBook-Pro'` で失敗する。
+LocalHostName は macOS 側の都合で変わりうるので、構成名は `flake.nix` の
+`hostname`（= `hostname` コマンドの値）に固定して明示する。
 
 ## よく使う操作
 
 ### パッケージを追加する
 
-`home.nix` の `home.packages` にパッケージを追加して `darwin-rebuild switch` する。
+`home.nix` の `home.packages` にパッケージを追加して `sudo darwin-rebuild switch` する。
 
 ```nix
 # home.nix
@@ -88,13 +104,24 @@ store に置けないので、working copy を指す out-of-store symlink にす
 
 ### fish
 
-fish の設定は home-manager 管理外。実体の `~/.config/fish/` が `dotfiles/fish/` から
-大きく乖離しており、リンクすると現用の設定が `.backup` に退避されて古い内容に
-置き換わってしまうため。`fish_variables` は fish 自身が実行時に書き込むファイルなので、
-store symlink にすると `set -U` が壊れる点にも注意。
+本体は nixpkgs 版（`/run/current-system/sw/bin/fish`）。`darwin.nix` の
+`environment.shells` で `/etc/shells` に載せ、`bootstrap.sh` が `chsh` する。
+`programs.fish.enable` だけでは `/etc/shells` に載らない点に注意。
 
-`dotfiles/fish/` を正本に戻すなら、まず実体を repo へ取り込んでから、
-`fish_variables` を除いて `xdg.configFile` に載せ直すこと。
+設定は `fish/config.fish` と `fish/functions/` だけを、repo への out-of-store symlink で載せている。
+インストーラの追記や `funcsave` / `fish_config prompt save` はそのまま repo に書き込まれ、`git diff` に出る。
+
+| パス | 管理 | 理由 |
+|---|---|---|
+| `~/.config/fish/config.fish` | repo へのリンク | alias、`repo`（`Ctrl-G` で ghq + fzf）などの関数、PATH |
+| `~/.config/fish/functions/` | repo へのリンク | プロンプトと `open-worktree-branch` |
+| `~/.config/fish/fish_variables` | 管理外 | `set -U` の保存先。fish が実行時に書き換えるマシンごとの状態。色も既定値なので共有不要 |
+| `~/.config/fish/completions/` | 管理外 | 各ツールが生成する |
+
+### vim
+
+本体は nixpkgs 版（`home.packages`）で、macOS 付属の `/usr/bin/vim` より PATH の前に来る。
+設定は `.vimrc` と `~/.vim`（repo への out-of-store symlink）。プラグインは使っていない。
 
 ### direnv
 
@@ -115,12 +142,29 @@ store symlink にすると `set -U` が壊れる点にも注意。
 
 つまり **GUI で設定を変えたらそのまま commit すればよい**。逆に repo 側の `karabiner/karabiner.json` を直接編集した場合は、Karabiner が変更を検知して即座に反映する。
 
-新しいマシンでは `darwin-rebuild switch` の後、システム設定で以下の許可が必要:
+新しいマシンでは `bootstrap.sh` の後、システム設定で以下の許可が必要:
 
 - 「プライバシーとセキュリティ」→ 入力監視 → Karabiner-Elements
 - 「一般」→ ログイン項目と機能拡張 → ドライバ機能拡張 → Karabiner-VirtualHIDDevice
 
 もし Karabiner が symlink を実ファイルで置き換えてしまう挙動を見せたら（`ls -l ~/.config/karabiner/karabiner.json` で確認）、`home.nix` の `mkOutOfStoreSymlink` をやめて `home.activation` でのコピー方式に切り替える。
+
+### Rex
+
+アプリ本体と `rex` CLI は `darwin.nix` の `homebrew.casks`（`rex-app`）で入れる。
+cask は `auto_updates` なので、以後の更新は Rex 自身の自動アップデートに任せる。
+
+| 設定 | 場所 | 方式 |
+|---|---|---|
+| キーバインド | `~/.config/rex/init.lua` | repo の `rex/init.lua` への out-of-store symlink。編集したら `rex config check` → `rex config reload` |
+| 外観・テーマなどの GUI 設定 | `com.superlogical.rex` の defaults | `darwin.nix` の `system.defaults.CustomUserPreferences` |
+
+GUI 設定は switch のたびに `darwin.nix` の値で書き戻される。GUI で変えたら
+`defaults read com.superlogical.rex` で値を確かめて `darwin.nix` も直す。
+ウィンドウ位置や接続中のサーバーなど、マシン固有の状態は載せていない。
+
+Claude Code から Rex を操作する skill（`~/.claude/skills/rex/`）は dotfiles の管理外。
+必要なら新しい Mac で `rex skill setup` を流す。
 
 ### 依存を更新する
 
@@ -132,7 +176,7 @@ nix flake update --flake ~/dotfiles
 nix flake update nixpkgs --flake ~/dotfiles
 
 # 更新後に反映
-darwin-rebuild switch --flake ~/dotfiles
+sudo darwin-rebuild switch --flake ~/dotfiles#ST-M-D3JHGXX37T
 ```
 
 ## コマンド
@@ -180,7 +224,10 @@ stash スタックは worktree 間で共有されるため、一意なタグを�
 |---|---|
 | `flake.nix` | nixpkgs, nix-darwin, home-manager の入力定義とシステム構成 |
 | `darwin.nix` | macOS システムレベルの設定（fish シェル有効化、Nix 設定、homebrew cask） |
-| `home.nix` | ユーザーレベルの設定（パッケージ、dotfiles リンク、direnv / Karabiner 設定） |
+| `home.nix` | ユーザーレベルの設定（パッケージ、dotfiles リンク、fish / direnv / Karabiner 設定） |
+| `bootstrap.sh` | 新しい Mac のセットアップ（Nix / Homebrew の導入、nix-darwin の適用、chsh） |
+| `fish/` | fish の設定実体（`~/.config/fish` からリンクされる） |
+| `rex/` | Rex のキーバインド（`~/.config/rex/init.lua` からリンクされる） |
 | `karabiner/` | Karabiner-Elements の設定実体（`~/.config/karabiner` からリンクされる） |
 | `open_worktree_branch.sh` | worktree が掴んでいるブランチをメインで開く（`git owb` / `open-worktree-branch`） |
 | `flake.lock` | 入力のバージョン固定（自動生成、コミットに含める） |
@@ -191,18 +238,19 @@ stash スタックは worktree 間で共有されるため、一意なタグを�
 |---|---|
 | `install.sh`（シンボリックリンク作成） | `home.file` in `home.nix` |
 | `initial_tasks.sh`（brew install） | `home.packages` in `home.nix` |
-| `initial_tasks.sh`（chsh / /etc/shells） | `programs.fish.enable` in `darwin.nix` |
+| `initial_tasks.sh`（chsh / /etc/shells） | `environment.shells` in `darwin.nix` + `bootstrap.sh` |
 | `initial_tasks.sh`（brew cask） | `homebrew.casks` in `darwin.nix` |
 
 ## トラブルシューティング
 
 ### `darwin-rebuild` が見つからない
 
-初回は `nix run` 経由で実行する必要がある:
+まだ一度も適用していない。`~/dotfiles/bootstrap.sh` を流す。
 
-```bash
-nix --extra-experimental-features 'nix-command flakes' run nix-darwin -- switch --flake ~/dotfiles
-```
+### `Unexpected files in /etc, aborting activation`
+
+macOS のアップデートで `/etc/zshrc` などが戻されたときに出る。`~/dotfiles/bootstrap.sh` を流し直せば、
+該当ファイルを `.before-nix-darwin` に退避してから適用する。
 
 ### flake.nix の変更が反映されない
 
@@ -210,7 +258,7 @@ nix --extra-experimental-features 'nix-command flakes' run nix-darwin -- switch 
 
 ```bash
 git add -N 新しいファイル
-darwin-rebuild switch --flake ~/dotfiles
+sudo darwin-rebuild switch --flake ~/dotfiles#ST-M-D3JHGXX37T
 ```
 
 ### 前の世代に戻したい
@@ -220,5 +268,5 @@ darwin-rebuild switch --flake ~/dotfiles
 darwin-rebuild --list-generations
 
 # 一つ前に戻す
-darwin-rebuild switch --rollback
+sudo darwin-rebuild switch --rollback
 ```

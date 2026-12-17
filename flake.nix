@@ -30,6 +30,11 @@
           # Existing unmanaged files (e.g. karabiner.json) are moved aside
           # instead of aborting the activation.
           home-manager.backupFileExtension = "backup";
+          # Without this, a leftover `*.backup` (e.g. karabiner.json.backup from
+          # the first switch) aborts the next switch with "would be clobbered"
+          # as soon as anything replaces a managed symlink with a real file
+          # again (the Karabiner GUI, an app rewriting its own config, ...).
+          home-manager.overwriteBackup = true;
           home-manager.users.${username} = import ./home.nix;
         }
         {
